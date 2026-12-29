@@ -11,8 +11,8 @@
    file with `BinIO` and hands over the `Word8Vector.vector`). Floating-point
    payloads (F16/BF16/F32/F64) are dequantized to SML `real` via `sml-float`, so
    decoding is byte-identical under MLton and Poly/ML. Malformed input (short
-   file, bad JSON header, offsets out of range, size mismatch, unknown dtype)
-   raises `Safetensors msg` with a human-readable message -- never a raw
+   file, bad JSON header, offsets out of range, size mismatch, negative
+   dimension, duplicate tensor name, unknown dtype) raises `Safetensors msg` with a human-readable message -- never a raw
    `Subscript`/`Overflow`. Reusable for reading any safetensors model. *)
 
 signature SAFETENSORS =
@@ -22,7 +22,7 @@ sig
      `Safetensors` for them (no lossy real conversion is implied). *)
   datatype dtype =
       F64 | F32 | F16 | BF16
-    | I64 | I32 | I16 | I8 | U8 | BOOL
+    | I64 | I32 | I16 | I8 | U64 | U32 | U16 | U8 | BOOL
 
   type model
 
