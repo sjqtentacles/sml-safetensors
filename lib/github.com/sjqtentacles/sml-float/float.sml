@@ -48,11 +48,13 @@ struct
       let val sign = if b0 >= 128 then ~1.0 else 1.0
           val exp  = (b0 mod 128) * 16 + b1 div 16
           val mHi  = (b1 mod 16) * 65536 + b2 * 256 + b3
-          val mLo  = b4 * 16777216 + b5 * 65536 + b6 * 256 + b7
-          val mant = Real.fromInt mHi * 4294967296.0 + Real.fromInt mLo
+          (* a real: 32 bits do not fit MLton's default int *)
+          val mLo  = Real.fromInt b4 * 16777216.0
+                     + Real.fromInt (b5 * 65536 + b6 * 256 + b7)
+          val mant = Real.fromInt mHi * 4294967296.0 + mLo
       in
         if exp = 0 then sign * mant * Math.pow (2.0, ~1074.0)
-        else if exp = 2047 then (if mHi = 0 andalso mLo = 0 then sign * Real.posInf else nan)
+        else if exp = 2047 then (if Real.== (mant, 0.0) then sign * Real.posInf else nan)
         else sign * (1.0 + mant / 4503599627370496.0) * Math.pow (2.0, Real.fromInt (exp - 1023))
       end
 
@@ -84,7 +86,9 @@ struct
         val signBit = if Real.signBit r then p2 (expBits + mantBits) else 0
         val expField = fn e => IntInf.fromInt e * mantPow
       in
-        if Real.isNan r then signBit + expField maxExp + IntInf.div (mantPow, 2)
+        (* NaN is always the positive quiet one: the sign of a computed NaN
+           depends on the host's FPU *)
+        if Real.isNan r then expField maxExp + IntInf.div (mantPow, 2)
         else if not (Real.isFinite r) then signBit + expField maxExp
         else if Real.== (r, 0.0) then signBit
         else
