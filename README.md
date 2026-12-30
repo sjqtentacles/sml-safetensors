@@ -17,7 +17,8 @@ file with `BinIO` and hands over the `Word8Vector.vector`). Floating-point
 payloads (`F16`/`BF16`/`F32`/`F64`) are dequantized to SML `real` via
 [`sml-float`](https://github.com/sjqtentacles/sml-float), so decoding is
 **byte-identical under MLton and Poly/ML**. Every malformed input (short file,
-bad header JSON, offsets out of range, size mismatch, unknown dtype) raises
+bad header JSON, offsets out of range, size mismatch, negative dimension,
+duplicate tensor name, unknown dtype) raises
 `Safetensors msg` with a readable message — never a raw `Subscript`/`Overflow`.
 
 Reusable for reading *any* safetensors model (GPT-2, BERT, …).
@@ -48,7 +49,8 @@ val {dtype, shape, data} = Safetensors.get model "wte.weight"
 ## API (`signature SAFETENSORS`)
 
 ```sml
-datatype dtype = F64 | F32 | F16 | BF16 | I64 | I32 | I16 | I8 | U8 | BOOL
+datatype dtype = F64 | F32 | F16 | BF16 | I64 | I32 | I16 | I8
+               | U64 | U32 | U16 | U8 | BOOL
 type model
 exception Safetensors of string
 
@@ -96,7 +98,7 @@ make test       # MLton
 make test-poly  # Poly/ML
 ```
 
-18 assertions, green on MLton and Poly/ML with byte-identical output. The golden
+40 assertions, green on MLton and Poly/ML with byte-identical output. The golden
 `BLOB` is a **real safetensors image built by an independent Python serializer**
 (`tools/gen_reference.py`, spec-faithful, stdlib-only — bf16 computed by hand) so
 the oracle does not share code with the SML reader; the test asserts exact shapes

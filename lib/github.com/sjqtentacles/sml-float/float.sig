@@ -15,7 +15,8 @@
 
    Encoding rounds an SML `real` (an IEEE double) to the target width toward
    nearest, ties handled by the Basis; `f16`/`bf16` encoders saturate to +/-inf
-   on overflow. `encode* (decode* (bytes)) = bytes` for every finite,
+   on overflow. Every NaN is encoded as the positive quiet NaN (f32 0x7FC00000).
+   `encode* (decode* (bytes)) = bytes` for every finite,
    representable value (round-trip); `decode* (encode* x)` reproduces `x` up to
    the target width's precision. *)
 

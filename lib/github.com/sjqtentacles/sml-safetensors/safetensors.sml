@@ -14,22 +14,25 @@ struct
 
   datatype dtype =
       F64 | F32 | F16 | BF16
-    | I64 | I32 | I16 | I8 | U8 | BOOL
+    | I64 | I32 | I16 | I8 | U64 | U32 | U16 | U8 | BOOL
 
   exception Safetensors of string
 
   fun dtypeName F64 = "F64" | dtypeName F32 = "F32" | dtypeName F16 = "F16"
     | dtypeName BF16 = "BF16" | dtypeName I64 = "I64" | dtypeName I32 = "I32"
     | dtypeName I16 = "I16" | dtypeName I8 = "I8" | dtypeName U8 = "U8"
+    | dtypeName U64 = "U64" | dtypeName U32 = "U32" | dtypeName U16 = "U16"
     | dtypeName BOOL = "BOOL"
 
   fun dtypeSize F64 = 8 | dtypeSize F32 = 4 | dtypeSize F16 = 2 | dtypeSize BF16 = 2
     | dtypeSize I64 = 8 | dtypeSize I32 = 4 | dtypeSize I16 = 2 | dtypeSize I8 = 1
+    | dtypeSize U64 = 8 | dtypeSize U32 = 4 | dtypeSize U16 = 2
     | dtypeSize U8 = 1 | dtypeSize BOOL = 1
 
   fun parseDtype "F64" = F64  | parseDtype "F32" = F32 | parseDtype "F16" = F16
     | parseDtype "BF16" = BF16 | parseDtype "I64" = I64 | parseDtype "I32" = I32
     | parseDtype "I16" = I16  | parseDtype "I8" = I8   | parseDtype "U8" = U8
+    | parseDtype "U64" = U64 | parseDtype "U32" = U32 | parseDtype "U16" = U16
     | parseDtype "BOOL" = BOOL
     | parseDtype s = raise Safetensors ("unknown dtype: " ^ s)
 
@@ -38,7 +41,9 @@ struct
   type model = { data : W.vector, dataStart : int,
                  entries : (string * entry) list, meta : (string * string) list }
 
-  fun product xs = List.foldl op* 1 xs
+  (* IntInf: a product of legal dimensions need not fit in `int`. *)
+  fun product xs =
+      List.foldl (fn (d, acc) => IntInf.fromInt d * acc) (1 : IntInf.int) xs
   fun u8 (v, i) = Word8.toInt (W.sub (v, i))
 
   (* 8-byte little-endian unsigned -> IntInf (no width assumptions). *)
@@ -67,10 +72,10 @@ struct
       let
         val total = W.length v
         val () = if total < 8 then raise Safetensors "truncated: no 8-byte header length" else ()
-        val n = IntInf.toInt (readU64Le (v, 0))
-                handle Overflow => raise Safetensors "header length too large for this platform"
-        val () = if n < 0 orelse 8 + n > total
+        val n64 = readU64Le (v, 0)
+        val () = if n64 > IntInf.fromInt (total - 8)
                  then raise Safetensors "truncated: header length exceeds file" else ()
+        val n = IntInf.toInt n64
         val dataStart = 8 + n
         val dataLen = total - dataStart
         val headerStr = Byte.unpackStringVec (Word8VectorSlice.slice (v, 8, SOME n))
@@ -84,6 +89,9 @@ struct
             let val fs = asObj value
                 val dt = parseDtype (asStr (field fs "dtype"))
                 val shape = asIntList (field fs "shape")
+                val () = if List.exists (fn d => d < 0) shape
+                         then raise Safetensors ("tensor \"" ^ name ^ "\": negative dimension")
+                         else ()
                 val (b, e) =
                     case asIntList (field fs "data_offsets") of
                         [b, e] => (b, e)
@@ -92,11 +100,21 @@ struct
                 val () = if b < 0 orelse e < b orelse e > dataLen
                          then raise Safetensors ("tensor \"" ^ name ^ "\": offsets out of range")
                          else ()
-                val () = if e - b <> product shape * dtypeSize dt
+                val () = if IntInf.fromInt (e - b) <> product shape * IntInf.fromInt (dtypeSize dt)
                          then raise Safetensors
                                 ("tensor \"" ^ name ^ "\": byte span <> product(shape) * sizeof(dtype)")
                          else ()
             in (name, { dtype = dt, shape = shape, off = b, len = e - b }) end
+
+        (* The format disallows duplicate keys; sml-json keeps them. *)
+        fun checkUnique [] = ()
+          | checkUnique ((name, _) :: rest) =
+              if List.exists (fn (k, _) => k = name) rest
+              then raise Safetensors
+                     (if name = "__metadata__" then "duplicate __metadata__"
+                      else "duplicate tensor name: " ^ name)
+              else checkUnique rest
+        val () = checkUnique members
 
         fun walk ([], ents, meta) = (rev ents, rev meta)
           | walk ((name, value) :: rest, ents, meta) =

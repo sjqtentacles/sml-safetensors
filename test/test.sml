@@ -57,6 +57,76 @@ struct
                  (fn () => S.parse (Word8Vector.fromList [0w1,0w2,0w3]))
       val () = checkRaises "get unknown name"    (fn () => S.get m "nope")
       val () = checkRaises "get non-float (I32)"  (fn () => S.get m "n")
+
+      (* A small image: length prefix, header text, then n zero data bytes. *)
+      fun prefix bytes = Word8Vector.fromList (List.map Word8.fromInt bytes)
+      fun image (header, n) =
+          let val len = String.size header
+          in Word8Vector.concat
+               [ prefix [len mod 256, len div 256, 0, 0, 0, 0, 0, 0]
+               , Byte.stringToBytes header
+               , Word8Vector.tabulate (n, fn _ => 0w0) ]
+          end
+      fun tensor (name, dt, shape, b, e) =
+          "\"" ^ name ^ "\":{\"dtype\":\"" ^ dt ^ "\",\"shape\":" ^ shape
+          ^ ",\"data_offsets\":[" ^ Int.toString b ^ "," ^ Int.toString e ^ "]}"
+      fun one (dt, shape, n) = image ("{" ^ tensor ("t", dt, shape, 0, n) ^ "}", n)
+      (* The message `parse` fails with, or the name of any other outcome. *)
+      fun failure v =
+          (ignore (S.parse v); "no exception")
+          handle S.Safetensors msg => msg | e => "raw " ^ exnName e
+
+      val () = section "header length near the int limits"
+      val tooLong = "truncated: header length exceeds file"
+      val () = checkString "2^31 - 1" (tooLong, failure (prefix [255,255,255,127,0,0,0,0]))
+      val () = checkString "2^31"     (tooLong, failure (prefix [0,0,0,128,0,0,0,0]))
+      val () = checkString "2^62 - 1" (tooLong, failure (prefix [255,255,255,255,255,255,255,63]))
+      val () = checkString "2^64 - 1" (tooLong, failure (prefix [255,255,255,255,255,255,255,255]))
+      val () = checkString "one past the end" (tooLong, failure (prefix [3,0,0,0,0,0,0,0,123,125]))
+      val () = checkString "exactly the file" ("no exception", failure (prefix [2,0,0,0,0,0,0,0,123,125]))
+
+      val () = section "large and negative dimensions"
+      val badSpan = "tensor \"t\": byte span <> product(shape) * sizeof(dtype)"
+      val negative = "tensor \"t\": negative dimension"
+      val () = checkString "product 2^32" (badSpan, failure (one ("F32", "[65536,65536]", 0)))
+      val () = checkString "product (2^31-1)^3"
+                 (badSpan, failure (one ("F32", "[2147483647,2147483647,2147483647]", 0)))
+      val () = checkString "product fits, byte count does not"
+                 (badSpan, failure (one ("F64", "[1073741824]", 0)))
+      val () = checkIntList "zero-element tensor with large dimensions"
+                 ([65536,65536,0],
+                  S.shapeOf (S.parse (one ("F32", "[65536,65536,0]", 0))) "t"
+                  handle _ => [])
+      val () = checkString "two negatives cancelling" (negative, failure (one ("F32", "[-2,-2]", 16)))
+      val () = checkString "negative times zero" (negative, failure (one ("F32", "[-2,0]", 0)))
+      val () = checkString "scalar (empty shape)" ("no exception", failure (one ("F32", "[]", 4)))
+
+      val () = section "unsigned dtypes"
+      fun unsigned (name, size) =
+          checkString (name ^ " parses, " ^ Int.toString size ^ " bytes each")
+            (name ^ "/" ^ Int.toString size,
+             let val dt = S.dtypeOf (S.parse (one (name, "[3]", 3 * size))) "t"
+             in S.dtypeName dt ^ "/" ^ Int.toString (S.dtypeSize dt) end
+             handle S.Safetensors msg => msg)
+      val () = List.app unsigned [("U8", 1), ("U16", 2), ("U32", 4), ("U64", 8)]
+      val () = checkString "get rejects U16"
+                 ("get: dtype U16 is not floating-point",
+                  (ignore (S.get (S.parse (one ("U16", "[1]", 2))) "t"); "no exception")
+                  handle S.Safetensors msg => msg)
+      val () = checkString "unknown dtype" ("unknown dtype: U128", failure (one ("U128", "[1]", 16)))
+
+      val () = section "duplicate header keys"
+      val () = checkString "tensor name twice"
+                 ("duplicate tensor name: a",
+                  failure (image ("{" ^ tensor ("a", "U8", "[1]", 0, 1) ^ ","
+                                  ^ tensor ("a", "U8", "[2]", 1, 3) ^ "}", 3)))
+      val () = checkString "__metadata__ twice"
+                 ("duplicate __metadata__",
+                  failure (image ("{\"__metadata__\":{},\"__metadata__\":{}}", 0)))
+      val () = checkString "distinct names"
+                 ("no exception",
+                  failure (image ("{" ^ tensor ("a", "U8", "[1]", 0, 1) ^ ","
+                                  ^ tensor ("b", "U8", "[2]", 1, 3) ^ "}", 3)))
     in
       Harness.run ()
     end
